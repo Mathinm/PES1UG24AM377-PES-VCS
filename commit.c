@@ -229,3 +229,4 @@ int commit_create(const char *message, ObjectID *commit_id_out) {
 }
 // Initializes commit struct and formats tree parent linkage
 // Formats author metadata and timestamp for commit object
+// Moves HEAD pointer to newly created commit hash
