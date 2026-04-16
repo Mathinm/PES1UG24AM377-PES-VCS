@@ -174,3 +174,4 @@ int tree_from_index(ObjectID *id_out) {
 }
 // Added recursive directory traversal for nested trees
 // Handles empty index edge cases safely
+// Tree entries are correctly grouped by subdirectory
