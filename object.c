@@ -169,3 +169,4 @@ int object_read(const ObjectID *id, ObjectType *type_out, void **data_out, size_
 }
 // Added SHA256 integrity checks
 // Directory sharding enabled
+// Deduplication handled via object_exists
