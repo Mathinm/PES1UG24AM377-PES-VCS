@@ -6,6 +6,7 @@
 
 ---
 
+
 ## Getting Started
 
 ### Prerequisites
@@ -600,3 +601,37 @@ The following questions cover filesystem concepts beyond the implementation scop
 - **Git Internals** (Pro Git book): https://git-scm.com/book/en/v2/Git-Internals-Plumbing-and-Porcelain
 - **Git from the inside out**: https://codewords.recurse.com/issues/two/git-from-the-inside-out
 - **The Git Parable**: https://tom.preston-werner.com/2009/05/19/the-git-parable.html
+---
+
+## My Lab Submission
+
+### Practical Implementation Screenshots
+* **Screenshot 1A:** ![Screenshot 1A](screenshots/1A.png)
+* **Screenshot 1B:** ![Screenshot 1B](screenshots/1B.png)
+* **Screenshot 2A:** ![Screenshot 2A](screenshots/2A.png)
+* **Screenshot 2B:** ![Screenshot 2B](screenshots/2B.png)
+* **Screenshot 3A:** ![Screenshot 3A](screenshots/3A.png)
+* **Screenshot 3B:** ![Screenshot 3B](screenshots/3B.png)
+* **Screenshot 4A:** ![Screenshot 4A](screenshots/4A.png)
+* **Screenshot 4B:** ![Screenshot 4B](screenshots/4B.png)
+* **Screenshot 4C:** ![Screenshot 4C](screenshots/4C.png)
+
+### Phase 5: Branching and Checkout Answers
+
+**Q5.1: How would you implement `pes checkout <branch>`?**
+> To implement `checkout`, the system must update the `.pes/HEAD` file to point to the new branch's ref file. Next, it must read the commit that the new branch points to, traverse its tree, and replace the files in the working directory to match that snapshot. It also must update `.pes/index` to reflect this state. This operation is complex because it requires safely deleting files that don't exist in the target branch, creating new ones, and modifying existing ones, all without overwriting uncommitted user work.
+
+**Q5.2: Describe how you would detect a "dirty working directory" conflict.**
+> You compare the current working directory files against the `.pes/index`. If a file's modification time or size differs from the index, or if its re-computed hash doesn't match the blob hash in the index, the file is modified (dirty). If a file is dirty *and* differs between the current commit and the target branch's commit tree, the checkout must abort to prevent data loss.
+
+**Q5.3: What happens if you make commits in a "Detached HEAD" state? How to recover?**
+> If you make commits in a detached HEAD state, they are not linked to any branch pointer. If you then checkout a different branch, those commits become "orphaned" or unreachable because no reference points to them. To recover them, a user would need to find the commit hash (using a tool like Git's `reflog` or terminal history) and manually create a new branch pointing to that hash (e.g., `git branch recovered-work <hash>`).
+
+### Phase 6: Garbage Collection Answers
+
+**Q6.1: Algorithm to find and delete unreachable objects.**
+> **Algorithm:** 1. Gather all commit hashes from all branch refs (`.pes/refs/heads/`) to act as root nodes. 2. Traverse the commit history backwards from these roots. 3. For every reachable commit, traverse its associated tree objects and blob objects. 4. Store the hash of every visited object in a Hash Set data structure. 5. Finally, iterate through all files in `.pes/objects/`. If a file's hash is not in the Hash Set, delete it. 
+> For 100,000 commits and 50 branches, you would need to visit all 100,000 commit objects plus all of their unique trees and blobs.
+
+**Q6.2: Why is concurrent GC dangerous and how to avoid the race condition?**
+> **Race Condition:** If a user is creating a commit, the system writes the blob and tree objects to the object store *before* the final commit object is created and linked to the branch. If Garbage Collection runs at that exact microsecond, it will see the new blobs and trees as "unreachable" (since the branch pointer hasn't updated yet) and delete them. When the commit finally finishes, it will point to missing files, corrupting the repository. Real Git avoids this by using a grace period (e.g., GC ignores objects created within the last 2 weeks).
