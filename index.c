@@ -273,3 +273,4 @@ int index_add(Index *index, const char *path) {
     
 // Added qsort for deterministic index ordering
 // Staging logic reads file stats and writes blob to object store
+// Ensure basic permissions are tracked correctly
