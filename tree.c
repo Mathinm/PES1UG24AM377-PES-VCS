@@ -173,3 +173,4 @@ int tree_from_index(ObjectID *id_out) {
     return build_tree_recursive(index.entries, index.count, "", id_out);
 }
 // Added recursive directory traversal for nested trees
+// Handles empty index edge cases safely
