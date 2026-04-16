@@ -134,42 +134,140 @@ int index_status(const Index *index) {
 //   - hex_to_hash                      : converting the parsed string to ObjectID
 //
 // Returns 0 on success, -1 on error.
+// ─── TODO: Implement these ───────────────────────────────────────────────────
+
 int index_load(Index *index) {
-    // TODO: Implement index loading
-    // (See Lab Appendix for logical steps)
-    (void)index;
-    return -1;
+    index->count = 0;
+    FILE *f = fopen(INDEX_FILE, "r");
+    if (!f) return 0; // If index doesn't exist, it's an empty index (valid)
+
+    char hex[HASH_HEX_SIZE + 1];
+    IndexEntry *entry = &index->entries[0];
+
+    // Read format: <mode> <hash> <mtime> <size> <path>
+    while (fscanf(f, "%o %64s %lu %u %511s\n", 
+                  &entry->mode, hex, &entry->mtime_sec, &entry->size, entry->path) == 5) {
+        
+        if (hex_to_hash(hex, &entry->hash) != 0) {
+            fclose(f);
+            return -1; // Corrupt hash
+        }
+        
+        index->count++;
+        entry++;
+        if (index->count >= MAX_INDEX_ENTRIES) break;
+    }
+
+    fclose(f);
+    return 0;
 }
 
-// Save the index to .pes/index atomically.
-//
-// HINTS - Useful functions and syscalls:
-//   - qsort                            : sorting the entries array by path
-//   - fopen (with "w"), fprintf        : writing to the temporary file
-//   - hash_to_hex                      : converting ObjectID for text output
-//   - fflush, fileno, fsync, fclose    : flushing userspace buffers and syncing to disk
-//   - rename                           : atomically moving the temp file over the old index
-//
-// Returns 0 on success, -1 on error.
+// Helper function for qsort to alphabetize index entries by path
+static int compare_entries(const void *a, const void *b) {
+    const IndexEntry *ea = (const IndexEntry *)a;
+    const IndexEntry *eb = (const IndexEntry *)b;
+    return strcmp(ea->path, eb->path);
+}
+
 int index_save(const Index *index) {
-    // TODO: Implement atomic index saving
-    // (See Lab Appendix for logical steps)
-    (void)index;
-    return -1;
+    // 1. Sort the entries (Git requires the index to be sorted)
+    Index *sorted_index = malloc(sizeof(Index));
+    if (!sorted_index) return -1;
+    memcpy(sorted_index, index, sizeof(Index));
+    qsort(sorted_index->entries, sorted_index->count, sizeof(IndexEntry), compare_entries);
+
+    // 2. Write to a temporary file
+    char temp_path[512];
+    snprintf(temp_path, sizeof(temp_path), "%s.tmp", INDEX_FILE);
+    
+    FILE *f = fopen(temp_path, "w");
+    if (!f) {
+        free(sorted_index);
+        return -1;
+    }
+
+    char hex[HASH_HEX_SIZE + 1];
+    for (int i = 0; i < sorted_index->count; i++) {
+        const IndexEntry *e = &sorted_index->entries[i];
+        hash_to_hex(&e->hash, hex);
+        fprintf(f, "%06o %s %lu %u %s\n", 
+                e->mode, hex, e->mtime_sec, e->size, e->path);
+    }
+
+    // 3. Ensure it hits the disk before renaming
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+    free(sorted_index);
+
+    // 4. Atomically replace the old index
+    if (rename(temp_path, INDEX_FILE) != 0) {
+        unlink(temp_path);
+        return -1;
+    }
+
+    return 0;
 }
 
-// Stage a file for the next commit.
-//
-// HINTS - Useful functions and syscalls:
-//   - fopen, fread, fclose             : reading the target file's contents
-//   - object_write                     : saving the contents as OBJ_BLOB
-//   - stat / lstat                     : getting file metadata (size, mtime, mode)
-//   - index_find                       : checking if the file is already staged
-//
-// Returns 0 on success, -1 on error.
+// Function signature needs to exist for object_write from object.c
+extern int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out);
+
 int index_add(Index *index, const char *path) {
-    // TODO: Implement file staging
-    // (See Lab Appendix for logical steps)
-    (void)index; (void)path;
-    return -1;
+    // 1. Get file metadata
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        fprintf(stderr, "error: could not stat '%s'\n", path);
+        return -1;
+    }
+
+    if (!S_ISREG(st.st_mode)) {
+        fprintf(stderr, "error: '%s' is not a regular file\n", path);
+        return -1;
+    }
+
+    // 2. Read file contents
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+
+    unsigned char *buffer = malloc(st.st_size);
+    if (!buffer && st.st_size > 0) {
+        fclose(f);
+        return -1;
+    }
+    
+    if (st.st_size > 0 && fread(buffer, 1, st.st_size, f) != (size_t)st.st_size) {
+        free(buffer);
+        fclose(f);
+        return -1;
+    }
+    fclose(f);
+
+    // 3. Write blob to object store
+    ObjectID blob_id;
+    if (object_write(OBJ_BLOB, buffer, st.st_size, &blob_id) != 0) {
+        free(buffer);
+        return -1;
+    }
+    free(buffer);
+
+    // 4. Check if file is already in index
+    IndexEntry *entry = index_find(index, path);
+    if (!entry) {
+        if (index->count >= MAX_INDEX_ENTRIES) return -1;
+        entry = &index->entries[index->count++];
+        strncpy(entry->path, path, sizeof(entry->path) - 1);
+        entry->path[sizeof(entry->path) - 1] = '\0';
+    }
+
+    // 5. Update entry data
+    entry->mode = st.st_mode & 07777; // basic permissions
+    if (S_ISREG(st.st_mode)) entry->mode |= 0100000; // git regular file flag
+    
+    entry->mtime_sec = st.st_mtime;
+    entry->size = st.st_size;
+    memcpy(entry->hash.hash, blob_id.hash, HASH_SIZE);
+
+    // 6. Save the index
+    return index_save(index);
 }
+    
